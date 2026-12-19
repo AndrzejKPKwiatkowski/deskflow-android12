@@ -513,10 +513,31 @@ index 0000000..73a7abf
 +    <string name="deskflow_build" translatable="false">dev</string>
 +</resources>
 diff --git a/client/src/main/java/org/tfv/deskflow/client/manager/MessageHandler.kt b/client/src/main/java/org/tfv/deskflow/client/manager/MessageHandler.kt
-index 1fa3252..30d4699 100644
+index 1fa3252..7a5d30d 100644
 --- a/client/src/main/java/org/tfv/deskflow/client/manager/MessageHandler.kt
 +++ b/client/src/main/java/org/tfv/deskflow/client/manager/MessageHandler.kt
-@@ -152,6 +152,8 @@ class MessageHandler(
+@@ -50,7 +50,7 @@ class MessageHandler(
+   var isScreenActive: Boolean = false
+     private set
+ 
+-  private var keepAliveServerTimestamp: Long = 0L
++  @Volatile private var keepAliveServerTimestamp: Long = 0L
+   private var keepAliveFuture: ScheduledFuture<Void>? = null
+ 
+   val screenName: String
+@@ -108,6 +108,11 @@ class MessageHandler(
+ 
+   /** Handles incoming messages from the server (Deskflow Server Daemon). */
+   private fun onMessages(messages: List<Message>) {
++    // Any data from the server proves the connection is alive. Without this, a
++    // large clipboard transfer (or a busy message queue) delayed the keep-alive
++    // handling and the client dropped a healthy connection.
++    if (messages.isNotEmpty() && keepAliveServerTimestamp > 0L)
++      keepAliveServerTimestamp = System.currentTimeMillis()
+     synchronized(this) {
+       if (messageExecutor.isShutdown) {
+         log.warn { "Message executor is shutdown, ignoring messages" }
+@@ -152,6 +157,8 @@ class MessageHandler(
          isScreenActive = true
          ClipboardSendManager.clearPendingClipboardDataMessages()
          ClientEventBus.emit(ScreenEvent.Enter)
@@ -525,6 +546,16 @@ index 1fa3252..30d4699 100644
        }
  
        is LeaveMessage -> {
+@@ -368,7 +375,8 @@ class MessageHandler(
+   }
+ 
+   companion object {
+-    private const val KEEP_ALIVE_TIMEOUT: Long = 7000L
++    // 7 s was too tight for phones whose Wi-Fi power saving delays packets
++    private const val KEEP_ALIVE_TIMEOUT: Long = 15000L
+     private val log =
+       KLoggingManager.forwardingLogger(MessageHandler::class.java.simpleName)
+   }
 diff --git a/iconics-typeface-library/build.gradle.kts b/iconics-typeface-library/build.gradle.kts
 index b3dd76b..5e1a705 100644
 --- a/iconics-typeface-library/build.gradle.kts
