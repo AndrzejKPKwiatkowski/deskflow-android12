@@ -91,7 +91,7 @@ index bc94742..62e7731 100644
  
            else -> {
 diff --git a/app/src/main/java/org/tfv/deskflow/services/GlobalInputService.kt b/app/src/main/java/org/tfv/deskflow/services/GlobalInputService.kt
-index 3eeae39..d28cef0 100644
+index 3eeae39..860d02f 100644
 --- a/app/src/main/java/org/tfv/deskflow/services/GlobalInputService.kt
 +++ b/app/src/main/java/org/tfv/deskflow/services/GlobalInputService.kt
 @@ -176,6 +176,9 @@ class GlobalInputService : AccessibilityService() {
@@ -120,7 +120,31 @@ index 3eeae39..d28cef0 100644
      ) {
        log.warn {
          "POST_NOTIFICATIONS permission not granted, cannot send notification."
-@@ -431,7 +435,7 @@ class GlobalInputService : AccessibilityService() {
+@@ -236,13 +240,12 @@ class GlobalInputService : AccessibilityService() {
+   }
+ 
+   private fun isDeskflowKeyboardActive(
+-    imeInfo: InputMethodInfo? = imeManager.currentInputMethodInfo
++    imeInfo: InputMethodInfo? = currentImeInfoCompat
+   ): Boolean {
+     return imeInfo?.let { current -> deskflowImeInfo?.id == current.id }
+       ?: false
+   }
+ 
+-  @SuppressLint("NewApi")
+   private fun checkIMESetup() {
+     val kbOpen = isKeyboardOpened
+     val kbWasOpen = keyboardWasOpen.load()
+@@ -257,7 +260,7 @@ class GlobalInputService : AccessibilityService() {
+ 
+     keyboardWasOpen.store(true)
+ 
+-    val imeInfo = imeManager.currentInputMethodInfo
++    val imeInfo = currentImeInfoCompat
+     if (imeInfo != null) {
+       log.debug { "Current IME: ${imeInfo.packageName}" }
+       when {
+@@ -431,7 +434,7 @@ class GlobalInputService : AccessibilityService() {
    override fun onDestroy() {
      serviceScope.cancel()
      serviceClient.unbind()
@@ -129,7 +153,7 @@ index 3eeae39..d28cef0 100644
      super.onDestroy()
    }
  
-@@ -483,18 +487,13 @@ class GlobalInputService : AccessibilityService() {
+@@ -483,18 +486,13 @@ class GlobalInputService : AccessibilityService() {
     * > Example: Used for mouse movement in the global input service.
     */
    private fun moveMousePointer(x: Int, y: Int) {
@@ -153,7 +177,7 @@ index 3eeae39..d28cef0 100644
    /**
     * Move the cursor to the specified coordinates. This is used to move the
     * mouse pointer to a specific location on the screen.
-@@ -532,20 +531,10 @@ class GlobalInputService : AccessibilityService() {
+@@ -532,20 +530,10 @@ class GlobalInputService : AccessibilityService() {
  
    /** Set up the pointer view and add it to the window manager. */
    private fun setupMousePointer() {
@@ -176,12 +200,76 @@ index 3eeae39..d28cef0 100644
    /**
     * Called when the service is started. This is where we set the service to be
     * sticky and return START_STICKY.
+@@ -554,6 +542,24 @@ class GlobalInputService : AccessibilityService() {
+     return START_STICKY
+   }
+ 
++  /**
++   * Android 12 compatible replacement for InputMethodManager.currentInputMethodInfo
++   * (that method exists only on Android 14+ and crashed the app on Android 12).
++   */
++  private val currentImeInfoCompat: InputMethodInfo?
++    get() =
++      try {
++        val id =
++          android.provider.Settings.Secure.getString(
++            contentResolver,
++            android.provider.Settings.Secure.DEFAULT_INPUT_METHOD,
++          )
++        if (id == null) null else imeManager.inputMethodList.find { it.id == id }
++      } catch (err: Throwable) {
++        log.warn(err) { "Unable to read current IME: ${err.message}" }
++        null
++      }
++
+   val deskflowImeInfo: InputMethodInfo?
+     get() =
+       imeManager.inputMethodList.find {
+@@ -640,20 +646,25 @@ class GlobalInputService : AccessibilityService() {
+    * screen is active.
+    */
+   override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+-    log.debug { "onAccessibilityEvent: ${event?.eventType}" }
+-    //
+-    when (event?.eventType) {
+-      AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> {
+-        checkIMESetup()
+-      }
+-      AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
+-        val pkgName = rootInActiveWindow?.packageName
+-        isHomeScreenActiveFlow.value =
+-          pkgName == null || knownHomePackages.contains(pkgName)
+-      }
+-      else -> {
+-        log.debug { "Ignored event: ${event?.eventType}" }
++    try {
++      log.debug { "onAccessibilityEvent: ${event?.eventType}" }
++      //
++      when (event?.eventType) {
++        AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> {
++          checkIMESetup()
++        }
++        AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
++          val pkgName = rootInActiveWindow?.packageName
++          isHomeScreenActiveFlow.value =
++            pkgName == null || knownHomePackages.contains(pkgName)
++        }
++        else -> {
++          log.debug { "Ignored event: ${event?.eventType}" }
++        }
+       }
++    
++    } catch (err: Throwable) {
++      log.error(err) { "onAccessibilityEvent failed (ignored): ${err.message}" }
+     }
+   }
+ 
 diff --git a/app/src/main/java/org/tfv/deskflow/services/PointerOverlay.kt b/app/src/main/java/org/tfv/deskflow/services/PointerOverlay.kt
 new file mode 100644
-index 0000000..479e032
+index 0000000..9f6960a
 --- /dev/null
 +++ b/app/src/main/java/org/tfv/deskflow/services/PointerOverlay.kt
-@@ -0,0 +1,184 @@
+@@ -0,0 +1,203 @@
 +package org.tfv.deskflow.services
 +
 +import android.content.Context
@@ -221,6 +309,13 @@ index 0000000..479e032
 +  private var pointer: ImageView? = null
 +  private var debugLabel: TextView? = null
 +
++  /** true once addView succeeded; isAttachedToWindow can lag behind addView. */
++  @Volatile private var added = false
++
++  private val buildLabel: String by lazy {
++    try { context.getString(R.string.deskflow_build) } catch (err: Throwable) { "?" }
++  }
++
 +  private var posX = 200f
 +  private var posY = 200f
 +  private var eventCount = 0L
@@ -229,8 +324,12 @@ index 0000000..479e032
 +
 +  /** Make sure the overlay is attached. Safe to call any number of times. */
 +  fun ensureAttached(): Boolean {
-+    val current = root
-+    if (current != null && current.isAttachedToWindow) return true
++    if (root != null && added) return true
++    // A stale view from an earlier attempt: remove it quietly before re-adding
++    root?.let { stale ->
++      try { windowManager.removeViewImmediate(stale) } catch (ignored: Throwable) {}
++    }
++    root = null
 +
 +    val newRoot = FrameLayout(context)
 +    val newPointer =
@@ -248,7 +347,7 @@ index 0000000..479e032
 +        setBackgroundColor(0x99000000.toInt())
 +        setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
 +        setPadding(8, 4, 8, 4)
-+        text = "Deskflow: czekam na mysz"
++        text = "Deskflow build $buildLabel: czekam na mysz"
 +        visibility = if (showDebugLabel) View.VISIBLE else View.GONE
 +        layoutParams =
 +          FrameLayout.LayoutParams(
@@ -286,6 +385,7 @@ index 0000000..479e032
 +          }
 +      try {
 +        windowManager.addView(newRoot, params)
++        added = true
 +        root = newRoot
 +        pointer = newPointer
 +        debugLabel = newLabel
@@ -323,10 +423,16 @@ index 0000000..479e032
 +  private fun update(kind: String) {
 +    eventCount++
 +    if (!ensureAttached()) return
-+    applyPosition()
++    try {
++      applyPosition()
++    } catch (err: Throwable) {
++      log.warn(err) { "applyPosition failed, re-attaching overlay" }
++      added = false
++      if (!ensureAttached()) return
++    }
 +    debugLabel?.let {
 +      it.visibility = if (showDebugLabel) View.VISIBLE else View.GONE
-+      it.text = "Deskflow: mysz #$eventCount $kind (${x}, ${y})"
++      it.text = "Deskflow build $buildLabel: mysz #$eventCount $kind (${x}, ${y})"
 +    }
 +  }
 +
@@ -355,10 +461,11 @@ index 0000000..479e032
 +  fun detach() {
 +    val current = root ?: return
 +    try {
-+      if (current.isAttachedToWindow) windowManager.removeView(current)
-+    } catch (err: Exception) {
++      windowManager.removeViewImmediate(current)
++    } catch (err: Throwable) {
 +      log.warn(err) { "detach failed: ${err.message}" }
 +    }
++    added = false
 +    root = null
 +  }
 +
@@ -394,6 +501,17 @@ index 177a334..c5515bf 100644
              PermissionsNeededDialog(
                text = R.string.permission_dialog_nearby_devices_message,
                onClick = {
+diff --git a/app/src/main/res/values/build_info.xml b/app/src/main/res/values/build_info.xml
+new file mode 100644
+index 0000000..73a7abf
+--- /dev/null
++++ b/app/src/main/res/values/build_info.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <!-- Overwritten by the GitHub Actions build with the run number -->
++    <string name="deskflow_build" translatable="false">dev</string>
++</resources>
 diff --git a/client/src/main/java/org/tfv/deskflow/client/manager/MessageHandler.kt b/client/src/main/java/org/tfv/deskflow/client/manager/MessageHandler.kt
 index 1fa3252..30d4699 100644
 --- a/client/src/main/java/org/tfv/deskflow/client/manager/MessageHandler.kt
