@@ -99,7 +99,19 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew :app:assembleDebug --stacktrace
-          cp app/build/outputs/apk/debug/*.apk ../deskflow-android12.apk
+
+      - name: Podpisz APK stałym kluczem (aktualizacje bez odinstalowywania)
+        working-directory: src
+        run: |
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          echo "build-tools: $BT"
+          "$BT/apksigner" sign \
+            --ks ~/.android/debug.keystore --ks-pass pass:android \
+            --ks-key-alias androiddebugkey --key-pass pass:android \
+            --out ../deskflow-android12.apk \
+            app/build/outputs/apk/debug/*.apk
+          "$BT/apksigner" verify --print-certs ../deskflow-android12.apk | tee ../podpis.txt
+          grep -q "C8:EB:C3:9B\|c8ebc39b" ../podpis.txt || echo "::warning::Nieoczekiwany podpis APK"
 
       - name: Udostępnij APK do pobrania (Artifacts)
         uses: actions/upload-artifact@v4
@@ -114,7 +126,7 @@ jobs:
           gh release create "build-${{ github.run_number }}" deskflow-android12.apk \
             --repo "${{ github.repository }}" \
             --title "Build ${{ github.run_number }}" \
-            --notes "Automatyczna kompilacja z commita ${{ github.sha }}" \
+            --notes-file podpis.txt \
             --latest
 
       - name: Sprawdź zgodność z Androidem 12 (lint)
