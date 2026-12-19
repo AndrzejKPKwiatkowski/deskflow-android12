@@ -266,7 +266,7 @@ index 3eeae39..860d02f 100644
  
 diff --git a/app/src/main/java/org/tfv/deskflow/services/PointerOverlay.kt b/app/src/main/java/org/tfv/deskflow/services/PointerOverlay.kt
 new file mode 100644
-index 0000000..9f6960a
+index 0000000..2c13690
 --- /dev/null
 +++ b/app/src/main/java/org/tfv/deskflow/services/PointerOverlay.kt
 @@ -0,0 +1,203 @@
@@ -320,7 +320,7 @@ index 0000000..9f6960a
 +  private var posY = 200f
 +  private var eventCount = 0L
 +
-+  var showDebugLabel = true
++  var showDebugLabel = false
 +
 +  /** Make sure the overlay is attached. Safe to call any number of times. */
 +  fun ensureAttached(): Boolean {
