@@ -4,6 +4,9 @@ on:
   workflow_dispatch:
   push:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -17,6 +20,70 @@ jobs:
       - name: Nałóż łatkę dla Androida 12
         working-directory: src
         run: git apply --verbose ../deskflow-android12.patch
+
+      - name: Wpisz numer kompilacji do aplikacji
+        working-directory: src
+        run: |
+          mkdir -p app/src/main/res/values
+          cat > app/src/main/res/values/build_info.xml <<EOF
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <string name="deskflow_build" translatable="false">${{ github.run_number }}</string>
+          </resources>
+          EOF
+
+      - name: Stały klucz podpisu (aktualizacje bez odinstalowywania)
+        run: |
+          mkdir -p ~/.android
+          base64 -d > ~/.android/debug.keystore <<'KEY'
+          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
+          KEY
 
       - name: Zainstaluj Javę 17
         uses: actions/setup-java@v4
@@ -32,17 +99,28 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew :app:assembleDebug --stacktrace
+          cp app/build/outputs/apk/debug/*.apk ../deskflow-android12.apk
 
-      - name: Udostępnij APK do pobrania
+      - name: Udostępnij APK do pobrania (Artifacts)
         uses: actions/upload-artifact@v4
         with:
           name: deskflow-android12-apk
-          path: src/app/build/outputs/apk/debug/*.apk
+          path: deskflow-android12.apk
+
+      - name: Opublikuj APK jako Release (dla skryptu)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "build-${{ github.run_number }}" deskflow-android12.apk \
+            --repo "${{ github.repository }}" \
+            --title "Build ${{ github.run_number }}" \
+            --notes "Automatyczna kompilacja z commita ${{ github.sha }}" \
+            --latest
 
       - name: Sprawdź zgodność z Androidem 12 (lint)
         working-directory: src
         continue-on-error: true
-        run: ./gradlew :app:lintDebug -Dlint.baselines.continue=true
+        run: ./gradlew :app:lintDebug
 
       - name: Pokaż wywołania niedostępne na Androidzie 12
         if: always()
@@ -50,7 +128,7 @@ jobs:
         run: |
           f=$(ls app/build/reports/lint-results-debug.xml 2>/dev/null || true)
           if [ -n "$f" ]; then
-            grep -B1 -A6 'id="NewApi"' "$f" | grep -E 'message=|file=' || echo "Brak problemów NewApi"
+            grep -A8 'id="NewApi"' "$f" | grep -E 'message=|file=|line=' || echo "Brak problemów NewApi"
           else
             echo "Brak raportu lint"
           fi
